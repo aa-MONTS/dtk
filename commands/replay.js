@@ -46,8 +46,9 @@ const absolute = (path) =>
 const baseName = (path) => path.replace(/\/+$/, "").split("/").pop()
 const readJson = (path) => (exists(path) ? JSON.parse(Deno.readTextFileSync(path)) : null)
 const mapDirs = (dir) =>
-    [...Deno.readDirSync(dir)].filter((e) => e.isDirectory && isRun(`${dir}/${e.name}`)).map((e) =>
-        e.name
+    // a symlinked run dir reads as isSymlink, not isDirectory; isRun follows it
+    [...Deno.readDirSync(dir)].filter((e) => (e.isDirectory || e.isSymlink) && isRun(`${dir}/${e.name}`)).map(
+        (e) => e.name,
     )
 const byMapOrder = (a, b) => {
     const [i, j] = [MAP_ORDER.indexOf(a), MAP_ORDER.indexOf(b)]

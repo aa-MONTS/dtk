@@ -416,7 +416,8 @@ for key in meta_methods:
     moves.append(f"{side_labels[key]}: " + ("none over 1 m" if not b or b[0]["move_m"] < 1.0 else
                  f"{b[0]['move_m']:.1f} m at {clock(b[0]['at_s'])} ({'in the stand-still' if b[0]['after_data'] else 'while driving'})"))
 caption = [entry.get("config_name") or "", f"GT (off by default): {gt_found[1] if gt_found else 'none'}", "biggest live-map correction: " + "; ".join(moves)]
-meta = dict(name=entry["name"], label=entry.get("label", entry["name"]), config_name=" · ".join(c for c in caption if c), t0=t0, duration_s=round(t1 - t0, 2),
+# duration rounded up: rounding down drops the last graph state when it lands at the very end
+meta = dict(name=entry["name"], label=entry.get("label", entry["name"]), config_name=" · ".join(c for c in caption if c), t0=t0, duration_s=math.ceil((t1 - t0) * 100) / 100,
             data_end_s=round(data_end - t0, 2), gt=gt_found[1] if gt_found else None, odom=odom_out, gt_odom=gt_odom, methods=meta_methods,
             summary=summary, loops=gsc_meta or None, plan={}, options=opts)
 (out / "meta.json").write_text(json.dumps(meta, separators=(",", ":")))
