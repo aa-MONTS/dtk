@@ -20,6 +20,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("out", type=Path)
 parser.add_argument("--maps", nargs="*", default=None)
 parser.add_argument("--frames", type=int, default=8, help="most frames per map")
+parser.add_argument("--at", nargs="*", default=[], help="extra frames at these data times (M:SS or seconds)")
 args = parser.parse_args()
 COLORS = {"gsc": "#d9480f", "ivan": "#1971c2"}
 EDGE_COLORS = {6: "#2b8a3e", 5: "#c92a2a"}
@@ -215,6 +216,9 @@ for folder in sorted(p for p in maps_dir.iterdir() if (p / "meta.json").exists()
     # mid-drive frames whatever the events, so the arrow can be checked against the direction of travel
     picked += [(data_end * f, f"driving, {int(f * 100)}% of the data", 0) for f in (0.25, 0.5, 0.75)]
     picked.append((data_end, "end of the data", 0))
+    for at in args.at:
+        seconds = sum(float(part) * 60 ** i for i, part in enumerate(reversed(at.split(":"))))
+        picked.append((seconds, f"asked for {at}", 0))
     if meta["duration_s"] - data_end > 5:
         picked.append((meta["duration_s"], "end of the run (after the stand-still)", 0))
     angle, samples = arrow_vs_travel(meta["odom"])
