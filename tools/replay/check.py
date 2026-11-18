@@ -41,10 +41,11 @@ def decode_states(buf, scale):
     return states
 
 
-def decode_points(buf, n):
+def decode_points(buf, n, fields=2):
+    """(start per keyframe, x y [height] in m); old exports have no height column."""
     counts = np.frombuffer(buf, "<u4", n)
-    xy = np.frombuffer(buf, "<i2", offset=4 * n).reshape(-1, 2) / 100
-    return np.concatenate([[0], np.cumsum(counts)]).astype(np.int64), xy
+    points = np.frombuffer(buf, "<i2", offset=4 * n).reshape(-1, fields) / 100
+    return np.concatenate([[0], np.cumsum(counts)]).astype(np.int64), points
 
 
 def compose(a, b):
@@ -63,7 +64,7 @@ class Side:
         self.kf_ts, self.raw = np.array(m["kf_ts"]), np.array(m["raw"])
         self.states = decode_states(b64(folder / m["states"]), m["xy_scale"])
         self.state_ts = np.array([s[0] for s in self.states])
-        self.start, self.xy = decode_points(b64(folder / m["points"]), m["keyframes"])
+        self.start, self.xy = decode_points(b64(folder / m["points"]), m["keyframes"], m.get("point_fields", 2))
 
     def belief(self, t):
         """As viewer.html Method.belief: the newest state's poses, then raw odometry carried by its last correction."""
@@ -84,8 +85,9 @@ class Side:
         for i, p in enumerate(poses):
             local = self.xy[self.start[i]:self.start[i + 1]]
             c, s = np.cos(p[2]), np.sin(p[2])
-            out.append(np.stack([p[0] + c * local[:, 0] - s * local[:, 1], p[1] + s * local[:, 0] + c * local[:, 1]], 1))
-        return np.concatenate(out) if out else np.zeros((0, 2))
+            height = local[:, 2] if local.shape[1] > 2 else np.full(len(local), np.nan)
+            out.append(np.stack([p[0] + c * local[:, 0] - s * local[:, 1], p[1] + s * local[:, 0] + c * local[:, 1], height], 1))
+        return np.concatenate(out) if out else np.zeros((0, 3))
 
 
 def events(source_dir, t0, key, label):
@@ -133,7 +135,11 @@ def render(folder, meta, sides, labels, t, why, path):
     for ax, side in zip(axes[0], sides):
         poses, correction, si = side.belief(t)
         cloud = side.cloud(poses)
-        ax.scatter(cloud[:, 0], cloud[:, 1], s=0.3, c=COLORS[side.key], alpha=0.35, linewidths=0)
+        band = side.m.get("height_band_m", [0.3, 2.2])
+        # colour by height above the local floor when the export has it, else the run's colour
+        tint = (lambda sel: dict(c=cloud[sel, 2], cmap="turbo", vmin=band[0], vmax=band[1])) if side.m.get("point_fields", 2) > 2 \
+            else (lambda sel: dict(c=COLORS[side.key]))
+        ax.scatter(cloud[:, 0], cloud[:, 1], s=1.0, alpha=0.8, linewidths=0, **tint(slice(None)))
         gt = side.m.get("gt")
         if gt:
             g = np.array([p[:2] if p else [np.nan, np.nan] for p in gt[:len(poses)]])
@@ -155,8 +161,8 @@ def render(folder, meta, sides, labels, t, why, path):
                  color="#f08c00", length_includes_head=True, zorder=5)
         # inset: 10 m around the robot, so the arrow can be compared with the way the trajectory runs
         inset = ax.inset_axes([0.0, 0.0, 0.36, 0.36])
-        near = np.abs(cloud - robot[:2]).max(1) < 5 if len(cloud) else np.zeros(0, bool)
-        inset.scatter(cloud[near, 0], cloud[near, 1], s=1, c=COLORS[side.key], alpha=0.4, linewidths=0)
+        near = np.abs(cloud[:, :2] - robot[:2]).max(1) < 5 if len(cloud) else np.zeros(0, bool)
+        inset.scatter(cloud[near, 0], cloud[near, 1], s=2, alpha=0.8, linewidths=0, **tint(near))
         inset.plot(poses[:, 0], poses[:, 1], color="#212529", lw=1)
         inset.arrow(robot[0], robot[1], np.cos(robot[2]) * 1.5, np.sin(robot[2]) * 1.5, width=0.15, color="#f08c00", length_includes_head=True, zorder=5)
         if len(poses) > 1:
@@ -172,7 +178,7 @@ def render(folder, meta, sides, labels, t, why, path):
         ax.set_title(f"{labels[side.key]}: {len(poses)} kf, state {si + 1}/{len(side.states)}, {kept} applied", fontsize=10)
         ax.set_aspect("equal")
         if len(cloud):
-            lo_hi = np.percentile(cloud, [1, 99], axis=0)
+            lo_hi = np.percentile(cloud[:, :2], [1, 99], axis=0)
             # the trajectory and the robot always in view, whatever the cloud's outliers
             track = np.vstack([poses[:, :2], robot[None, :2]])
             bounds.append(np.stack([np.minimum(lo_hi[0], track.min(0)), np.maximum(lo_hi[1], track.max(0))]))

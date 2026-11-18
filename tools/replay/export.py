@@ -39,7 +39,7 @@ REJECTS = ("icp_reject", "degeneracy_reject", "yank_confidence_reject")
 
 entry_arg, out_root = sys.argv[1], Path(sys.argv[2])
 entry = json.loads(entry_arg if entry_arg.lstrip().startswith("{") else Path(entry_arg).read_text())
-opts = dict(voxel_m=0.2, max_points=80, scans_per_keyframe=5, max_range_m=25.0, band_m=[0.3, 2.2], state_budget_bytes=1_400_000,
+opts = dict(voxel_m=0.3, max_points=50, scans_per_keyframe=5, max_range_m=25.0, band_m=[0.3, 2.2], state_budget_bytes=1_400_000,
             odom_hz=2.0, icp_accepted=10, icp_rejected=10, icp_single=[1500, 2500], icp_extended=[2500, 3500])
 opts.update(entry.get("options") or {})
 db_path = Path(entry["db"]).expanduser()
@@ -161,15 +161,15 @@ with SqliteStore(path=str(db_path)) as store:
         local = R.from_quat(raw[3:]).inv().apply(world - raw[:3]) if len(world) else world
         local = local[np.linalg.norm(local[:, :2], axis=1) < opts["max_range_m"]]
         near = local[np.linalg.norm(local[:, :2], axis=1) < 5.0]
+        floor = np.percentile((near if len(near) > 50 else local)[:, 2], 5) if len(local) else 0.0
         if len(near) > 50:  # drop floor and ceiling: keep a height band above the local floor
-            floor = np.percentile(near[:, 2], 5)
             local = local[(local[:, 2] > floor + band[0]) & (local[:, 2] < floor + band[1])]
         cells = np.floor(local[:, :2] / voxel).astype(np.int64)
         _, first = np.unique(cells, axis=0, return_index=True)
-        xy = (np.floor(local[first, :2] / voxel) + 0.5) * voxel
-        if len(xy) > opts["max_points"]:
-            xy = xy[np.random.default_rng(k).choice(len(xy), opts["max_points"], replace=False)]
-        return np.round(xy * 100).astype("<i2")
+        xyh = np.column_stack([(np.floor(local[first, :2] / voxel) + 0.5) * voxel, local[first, 2] - floor])
+        if len(xyh) > opts["max_points"]:
+            xyh = xyh[np.random.default_rng(k).choice(len(xyh), opts["max_points"], replace=False)]
+        return np.round(xyh * 100).astype("<i2")
 
     for i, o in enumerate(lidar.order_by("ts")):
         if i in wanted:
@@ -208,7 +208,7 @@ meta_methods = {}
 for key, m in methods.items():
     kf = m["kf"]
     raw_rotation = R.from_quat(kf["raw"][:, 3:])
-    # points: u32 count per keyframe, then int16 x, y (cm, keyframe body frame) for all keyframes in order
+    # points: u32 count per keyframe, then int16 x, y (cm, keyframe body frame), height (cm above the local floor) for all keyframes in order
     counts = np.array([len(p) for p in m["points"]], "<u4")
     points_file = write_b64(out / f"{key}_points.b64", counts.tobytes() + b"".join(p.tobytes() for p in m["points"]))
     # states: per state f64 ts (s since t0), u32 n, then n x int16 (x / xy_scale, y / xy_scale, yaw / pi * 32767), ids 0..n-1
@@ -267,7 +267,7 @@ for key, m in methods.items():
     final_rotation = R.from_quat(kf["corrected"][:, 3:])
     meta_methods[key] = dict(
         run=m["run"].name, keyframes=len(kf), states_total=len(poses), states_kept=len(keep), states_error_m=round(threshold_m, 2), xy_scale=xy_scale,
-        points=points_file, states=states_file,
+        points=points_file, point_fields=3, height_band_m=opts["band_m"], states=states_file,
         kf_ts=np.round(kf["ts"] - t0, 3).tolist(),
         raw=np.round(np.stack([kf["raw"][:, 0], kf["raw"][:, 1], yaw_of(raw_rotation)], 1), 3).tolist(),
         final=np.round(np.stack([kf["corrected"][:, 0], kf["corrected"][:, 1], yaw_of(final_rotation)], 1), 3).tolist(),

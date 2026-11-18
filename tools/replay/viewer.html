@@ -193,12 +193,22 @@ document.getElementById("theme").onclick = () => {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme())
 
 // ---------- data decoding ----------
-function decodePoints(buffer, n) {
+// fields 3 = x, y, height above the local floor (cm); older exports have x, y only
+function decodePoints(buffer, n, fields = 2) {
     const counts = new Uint32Array(buffer.slice(0, 4 * n)), xy = new Int16Array(buffer.slice(4 * n))
     const start = new Uint32Array(n + 1)
     for (let i = 0; i < n; i++) { start[i + 1] = start[i] + counts[i] }
-    return { start, xy }
+    return { start, xy, fields }
 }
+
+// turbo colour map (Google, polynomial fit), 256 entries packed as little-endian ABGR for an ImageData Uint32Array
+const TURBO = Array.from({ length: 256 }, (_, i) => {
+    const t = i / 255, ch = c => Math.max(0, Math.min(255, Math.round(255 * c)))
+    const r = 0.13572138 + t * (4.6153926 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))))
+    const g = 0.09140261 + t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))))
+    const b = 0.1066733 + t * (12.64194608 + t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))))
+    return ((255 << 24) | (ch(b) << 16) | (ch(g) << 8) | ch(r)) >>> 0
+})
 function decodeStates(buffer, scale) {
     const view = new DataView(buffer), states = []
     let at = 0
@@ -315,7 +325,7 @@ class Recording {
             this.methods = {}
             for (const [key, m] of Object.entries(meta.methods)) {
                 const [sb, pb] = await Promise.all([fetchB64(base + m.states), fetchB64(base + m.points)])
-                this.methods[key] = new Method(key, m, decodeStates(sb, m.xy_scale), decodePoints(pb, m.keyframes))
+                this.methods[key] = new Method(key, m, decodeStates(sb, m.xy_scale), decodePoints(pb, m.keyframes, m.point_fields || 2))
             }
             for (const [key, file] of Object.entries(meta.plan || {})) {
                 try { if (this.methods[key]) { this.methods[key].plan = JSON.parse(await fetchText(base + file)) } } catch (e) { console.warn(e) }
@@ -369,7 +379,10 @@ class Recording {
             this.attachPanZoom(canvas)
         }
         el.append(maps, $("div", { class: "legend" },
-            ...Object.keys(this.methods).map(k => $("span", {}, $("span", { class: "sw", style: `background: var(--${k})` }), SIDE[k] + " map")),
+            ...(Object.values(this.methods).some(m => m.points.fields > 2)
+                ? [$("span", {}, $("span", { class: "sw", style: "background: linear-gradient(90deg, #30123b, #28bceb, #a4fc3c, #fb7e21, #7a0403)" }),
+                    `map points: height above the local floor, ${(this.meta.methods[Object.keys(this.methods)[0]].height_band_m || [0.3, 2.2]).join("–")} m (blue low, red high)`)]
+                : Object.keys(this.methods).map(k => $("span", {}, $("span", { class: "sw", style: `background: var(--${k})` }), SIDE[k] + " map"))),
             $("span", {}, $("span", { class: "sw", style: "background: var(--gt)" }), "GT map"),
             ...STAGES.map(([, label, color]) => $("span", {}, $("span", { class: "sw", style: `background: ${color}` }), `candidate: ${label}`)),
             $("span", {}, $("span", { class: "sw", style: "background: var(--edge-ok)" }), "loop in the map now"),
@@ -541,14 +554,17 @@ class Recording {
         const image = ctx.createImageData(W, H), pixels = new Uint32Array(image.data.buffer)
         pixels.fill(rgba(colors["map-bg"]))
         const dot = Math.max(1, Math.round(dpr * 1.2))
-        const splat = (poses, n, color, sparse = false) => {
-            const c = rgba(color), { start, xy } = m.points
+        const band = m.meta.height_band_m || [0.3, 2.2]
+        // byHeight: each point coloured by its height above the local floor (turbo, band low = blue, high = red)
+        const splat = (poses, n, color, sparse = false, byHeight = false) => {
+            const flat = rgba(color), { start, xy, fields } = m.points, scale = 255 / (100 * (band[1] - band[0])), low = 100 * band[0]
             for (let i = 0; i < n; i++) {
                 const x = poses[3 * i], y = poses[3 * i + 1], yaw = poses[3 * i + 2]
                 if (Number.isNaN(x)) { continue }
                 const cs = Math.cos(yaw), sn = Math.sin(yaw)
                 for (let j = start[i]; j < start[i + 1]; j++) {
-                    const lx = xy[2 * j] / 100, ly = xy[2 * j + 1] / 100
+                    const lx = xy[fields * j] / 100, ly = xy[fields * j + 1] / 100
+                    const c = byHeight ? TURBO[Math.max(0, Math.min(255, ((xy[fields * j + 2] - low) * scale) | 0))] : flat
                     const u = (W / 2 + (x + cs * lx - sn * ly - v.cx) * k) | 0, w = (H / 2 - (y + sn * lx + cs * ly - v.cy) * k) | 0
                     if (u < 0 || w < 0 || u >= W - dot || w >= H - dot || (sparse && ((u ^ w) & 1))) { continue }
                     for (let a = 0; a < dot; a++) { const row = (w + a) * W + u; for (let c2 = 0; c2 < dot; c2++) { pixels[row + c2] = c } }
@@ -559,7 +575,7 @@ class Recording {
         // the method's colour 60% over the background, so the cloud is softer than the paths and plan drawn on it
         const soften = (color, f) => { const [a, z] = [color, colors["map-bg"]].map(c => { ctx.fillStyle = c; return parseInt(ctx.fillStyle.slice(1), 16) })
             return "#" + [16, 8, 0].map(sh => Math.round(f * ((a >> sh) & 255) + (1 - f) * ((z >> sh) & 255)).toString(16).padStart(2, "0")).join("") }
-        splat(b.poses, b.n, soften(colors[m.key], 0.6))
+        splat(b.poses, b.n, soften(colors[m.key], 0.6), false, m.points.fields > 2)
         if (gt) { splat(gt, b.n, colors.gt, true) }  // on top, every other pixel, so both stay visible
         ctx.putImageData(image, 0, 0)
         ctx.lineWidth = dpr
