@@ -21,6 +21,7 @@ parser.add_argument("out", type=Path)
 parser.add_argument("--maps", nargs="*", default=None)
 parser.add_argument("--frames", type=int, default=8, help="most frames per map")
 parser.add_argument("--at", nargs="*", default=[], help="extra frames at these data times (M:SS or seconds)")
+parser.add_argument("--no-edges", action="store_true", help="leave the closure edges out (judge the map itself)")
 args = parser.parse_args()
 COLORS = {"gsc": "#d9480f", "ivan": "#1971c2"}
 EDGE_COLORS = {6: "#2b8a3e", 5: "#c92a2a"}
@@ -145,7 +146,7 @@ def render(folder, meta, sides, labels, t, why, path):
             g = np.array([p[:2] if p else [np.nan, np.nan] for p in gt[:len(poses)]])
             ax.plot(g[:, 0], g[:, 1], color="#868e96", lw=0.8, label="GT")
         ax.plot(poses[:, 0], poses[:, 1], color="#212529", lw=0.7, label="trajectory")
-        for s_, t_, _, final, _, ev, *_ in side.m.get("edges") or []:
+        for s_, t_, _, final, _, ev, *_ in ([] if args.no_edges else side.m.get("edges") or []):
             if s_ >= len(poses) or t_ >= len(poses):
                 continue
             state = None

@@ -313,6 +313,7 @@ export default new Command()
     .option("--force", "re-export maps whose inputs did not change")
     .option("--frames <n:number>", "most check frames per map", { default: 8 })
     .option("--at <times:string>", "extra check frames at these data times, comma separated (M:SS or seconds)")
+    .option("--edges-in-checks [on:boolean]", "draw the closure edges in the check frames (false: judge the map itself)", { default: true })
     .option("--no-check", "skip rendering the check frames")
     .option("--check-only", "only re-render the check frames of an existing --out")
     .example(
@@ -484,6 +485,9 @@ export default new Command()
             const args = [out, "--frames", String(options.frames)]
             if (options.at) {
                 args.push("--at", ...options.at.split(",").map((t) => t.trim()))
+            }
+            if (options.edgesInChecks === false) {
+                args.push("--no-edges")
             }
             if (only) {
                 args.push("--maps", ...only)
