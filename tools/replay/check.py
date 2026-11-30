@@ -25,6 +25,8 @@ parser.add_argument("--no-edges", action="store_true", help="leave the closure e
 args = parser.parse_args()
 COLORS = {"gsc": "#d9480f", "ivan": "#1971c2"}
 EDGE_COLORS = {6: "#2b8a3e", 5: "#c92a2a"}
+# AprilTag markers: the n-th distinct marker_id of the recording gets the n-th colour (as viewer.html TAG_COLORS)
+TAG_COLORS = ["#e03131", "#1971c2", "#2f9e44", "#9c36b5", "#f08c00", "#0c8599", "#c2255c", "#5c940d", "#3b5bdb", "#a61e4d"]
 clock = lambda s: f"{int(s // 60)}:{int(s % 60):02d}"  # noqa: E731
 
 
@@ -66,6 +68,17 @@ class Side:
         self.states = decode_states(b64(folder / m["states"]), m["xy_scale"])
         self.state_ts = np.array([s[0] for s in self.states])
         self.start, self.xy = decode_points(b64(folder / m["points"]), m["keyframes"], m.get("point_fields", 2))
+        self.tags = m.get("tags") or []
+
+    def tag_positions(self, t, poses, correction):
+        """[(marker_id, x, y)] of the sightings made by t, each through its keyframe's pose as shown at t."""
+        out = []
+        for ts, marker_id, k, x, y in self.tags:
+            if ts > t:
+                break
+            p = poses[k] if k < len(poses) else compose(correction, self.raw[k])
+            out.append((marker_id, *compose(p, np.array([x, y, 0.0]))[:2]))
+        return out
 
     def belief(self, t):
         """As viewer.html Method.belief: the newest state's poses, then raw odometry carried by its last correction."""
@@ -156,6 +169,11 @@ def render(folder, meta, sides, labels, t, why, path):
             if state is None:
                 continue
             ax.plot(poses[[s_, t_], 0], poses[[s_, t_], 1], color=EDGE_COLORS.get(state, "#e8a317"), lw=1.2)
+        tag_ids = sorted({s[1] for sd in sides for s in sd.tags})
+        for marker_id, x, y in side.tag_positions(t, poses, correction):
+            color = TAG_COLORS[tag_ids.index(marker_id) % len(TAG_COLORS)]
+            ax.scatter([x], [y], s=90, facecolors="none", edgecolors=color, linewidths=1.8, zorder=6)
+            ax.annotate(str(marker_id), (x, y), xytext=(5, 5), textcoords="offset points", color=color, fontsize=8, fontweight="bold", zorder=6)
         robot = compose(correction, np.array(meta["odom"][oi][1:]))
         span = max(np.ptp(poses[:, 0]) if len(poses) else 1, np.ptp(poses[:, 1]) if len(poses) else 1, 10)
         ax.arrow(robot[0], robot[1], np.cos(robot[2]) * span * 0.04, np.sin(robot[2]) * span * 0.04, width=span * 0.006,
@@ -189,7 +207,7 @@ def render(folder, meta, sides, labels, t, why, path):
             ax.set_xlim(lo[0] - 3, hi[0] + 3)
             ax.set_ylim(lo[1] - 3, hi[1] + 3)
     fig.suptitle(f"{meta['label']} at {clock(t)} (data ends {clock(meta.get('data_end_s', meta['duration_s']))}): {why}\n"
-                 "orange arrow = robot (base_link); green arrow = last few keyframes' direction; green/red edges = applied/rejected; grey = GT",
+                 "orange arrow = robot (base_link); green arrow = last few keyframes' direction; green/red edges = applied/rejected; grey = GT; rings = AprilTag sightings (label = tag id)",
                  fontsize=10)
     fig.tight_layout()
     fig.savefig(path, dpi=90)

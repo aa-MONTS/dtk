@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from scipy.spatial.transform import Rotation as R
+from scipy.spatial.transform import Rotation as R, Slerp
 
 sys.path.insert(0, str(Path(__file__).parent))
 from gt_poses import auto_specs, child_frame, correction, gt_poses, static_chain, tf_edges  # noqa: E402
@@ -186,6 +186,57 @@ with SqliteStore(path=str(db_path)) as store:
             del buffer[j]
     log("points done,", len(scan_ts), "scans")
 
+    # AprilTag sightings (the `april_tags` stream only), in odometry world as the GSC scorer's tag_spread() places them
+    tag_rows = None
+    if "april_tags" in names:
+        mount = static_chain(tf_edges(store, log), sensor, "camera_optical")
+        if mount is None:
+            log(f"tags: no tf chain {sensor} -> camera_optical; not drawing the april_tags")
+        else:
+            rows = [(o.ts, int(o.tags["marker_id"]), o.data.position) for o in store.stream("april_tags").order_by("ts")]
+            tag_rows = (np.array([r[0] for r in rows]), np.array([r[1] for r in rows], int), np.array([[p.x, p.y, p.z] for _, _, p in rows]))
+
+moving_tags = []
+if tag_rows is not None:
+    try:  # the benchmark's recordings.json names the tags that moved during a recording; it ships with the dimos checkout
+        import dimos
+        listing = json.loads((Path(dimos.__file__).parent / "navigation/gsc_pgo/benchmark/recordings.json").read_text())
+        moving_tags = next((r.get("tags") or {} for r in listing["recordings"] if r["name"] == entry["name"]), {}).get("moving", [])
+    except (ImportError, OSError, ValueError, KeyError) as error:
+        log(f"tags: no recordings.json ({type(error).__name__}); keeping every tag")
+    log(f"tags: {len(tag_rows[0])} april_tags rows, moving tags left out: {moving_tags or 'none'}")
+
+
+def tag_sightings(kf):
+    """[[ts since t0, marker_id, keyframe, x, y]]: each sighting in its nearest keyframe's raw frame, moved like the points."""
+    if tag_rows is None:
+        return []
+    ts, ids, camera = tag_rows
+    keep = ~np.isin(ids, moving_tags) & (ts >= max(odom[0, 0], kf["ts"][0])) & (ts <= min(odom[-1, 0], kf["ts"][-1]))
+    ts, ids, camera = ts[keep], ids[keep], camera[keep]
+    if not len(ts):
+        return []
+    # odometry pose at ts (interpolated) x the mount: as score.py _interp + chain
+    body_rotation = Slerp(odom[:, 0], R.from_quat(odom[:, 4:]))(ts)
+    body_xyz = np.stack([np.interp(ts, odom[:, 0], odom[:, k]) for k in (1, 2, 3)], 1)
+    world = (body_rotation * mount[0]).apply(camera) + body_rotation.apply(mount[1]) + body_xyz
+    k = np.clip(np.searchsorted(kf["ts"], ts), 1, len(kf) - 1)
+    k -= ts - kf["ts"][k - 1] < kf["ts"][k] - ts
+    yaw = yaw_of(R.from_quat(kf["raw"][k, 3:]))
+    rel = world[:, :2] - kf["raw"][k, :2]
+    c, s = np.cos(yaw), np.sin(yaw)
+    local = np.stack([c * rel[:, 0] + s * rel[:, 1], -s * rel[:, 0] + c * rel[:, 1]], 1)
+    return [[round(float(t - t0), 2), int(i), int(j), round(float(x), 3), round(float(y), 3)]
+            for t, i, j, (x, y) in zip(ts, ids, k, local, strict=True)]
+
+
+def tag_spreads(sightings, xy):
+    """Per tag seen 2+ times: RMS distance (m, xy) of its sightings to their centroid, as score.py's spread."""
+    by_tag = {}
+    for (_, marker_id, *_), p in zip(sightings, xy, strict=True):
+        by_tag.setdefault(marker_id, []).append(p)
+    return {m: round(float(np.sqrt(np.mean(np.sum((np.array(v) - np.mean(v, 0)) ** 2, 1)))), 2) for m, v in sorted(by_tag.items()) if len(v) > 1}
+
 
 def big_moves(kf, states):
     """Every published state's largest keyframe move from the previous one (the first from raw odometry), biggest first."""
@@ -277,6 +328,19 @@ for key, m in methods.items():
     )
     if (m["run"] / "a.kf.edges").exists():
         meta_methods[key]["edges"] = edge_list(m["run"], t0)
+    sightings = meta_methods[key]["tags"] = tag_sightings(kf)
+    if sightings:
+        # where the page draws them at the end: through the last published state (as viewer.html), else the final poses
+        last = poses[-1] if poses else (0, np.zeros(0), np.zeros((0, 2)), np.zeros(0))
+        final_yaw = yaw_of(final_rotation)
+        def placed(j, x, y):
+            if j < len(last[1]):
+                (px_, py_), yaw = last[2][j], last[3][j]
+            else:
+                px_, py_, yaw = kf["corrected"][j, 0], kf["corrected"][j, 1], final_yaw[j]
+            return [px_ + np.cos(yaw) * x - np.sin(yaw) * y, py_ + np.sin(yaw) * x + np.cos(yaw) * y]
+        log(key, f"tags: {len(sightings)} sightings; per-tag spread at the end (m, xy):",
+            tag_spreads(sightings, [placed(j, x, y) for _, _, j, x, y in sightings]))
     a_json = read_json(m["run"] / "a.json") or {}
     meta_methods[key]["pressure"] = [[round(ts - t0, 2), round(o["unresolved_loop_probability"], 3),
                                       None if o.get("soft_pressure") is None else round(o["soft_pressure"], 3)] for ts, o, *_ in a_json.get("loop_overlap", [])]

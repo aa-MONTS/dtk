@@ -277,6 +277,8 @@ const SIDE = { gsc: "A", ivan: "B" }
 const recordings = []
 const groups = {}
 // candidate stages the map can show: key, checkbox label, colour, the outcomes it covers (null = every candidate with a target)
+// AprilTag markers: the n-th distinct marker_id of the recording gets the n-th colour (as check.py TAG_COLORS)
+const TAG_COLORS = ["#e03131", "#1971c2", "#2f9e44", "#9c36b5", "#f08c00", "#0c8599", "#c2255c", "#5c940d", "#3b5bdb", "#a61e4d"]
 const STAGES = [
     ["found", "discovered", "#868e96", null],
     ["icp", "ICP rejected", "#f76707", ["icp_reject", "degeneracy_reject"]],
@@ -287,7 +289,7 @@ class Recording {
     constructor(info) {
         this.info = info
         this.t = 0; this.playing = false; this.speed = 30
-        this.show = { mode: innerWidth > 900 ? "both" : "gsc", gt: false, edges: true, path: true, plan: true, found: false, icp: false, uninformative: false, confidence: false }
+        this.show = { mode: innerWidth > 900 ? "both" : "gsc", gt: false, edges: true, path: true, plan: true, tags: true, found: false, icp: false, uninformative: false, confidence: false }
         this.view = null; this.selected = null
         // everything under the label folds away; open by default
         this.body = $("details", { class: "rec", open: "" }, $("summary", {}, $("h2", {}, info.label)), $("p", { class: "muted" }, "loading…"))
@@ -358,6 +360,7 @@ class Recording {
         el.append($("div", { class: "controls" }, ...modeButtons,
             toggle("GT map", "gt", !meta.gt),
             ...STAGES.map(([key, label]) => toggle(label, key, !(meta.loops && meta.loops.diag))), toggle("committed / applied", "edges"), toggle("trajectory", "path"), toggle("planner path", "plan", !hasPlan),
+            toggle("AprilTags", "tags", !Object.values(this.methods).some(m => (m.meta.tags || []).length)),
             $("span", { class: "muted" }, meta.gt ? `GT: ${meta.gt}` : "no GT")))
         this.slider = $("input", { type: "range", min: 0, max: meta.duration_s, step: 0.1, value: this.t, "aria-label": "time" })
         this.slider.oninput = () => { const v = +this.slider.value; this.t = v >= this.meta.duration_s - 0.1 ? this.meta.duration_s : v; this.draw() }  // the last step snaps to the true end
@@ -625,6 +628,19 @@ class Recording {
                 ctx.beginPath(); ctx.moveTo(px(b.poses[3 * s]), py(b.poses[3 * s + 1])); ctx.lineTo(px(b.poses[3 * t]), py(b.poses[3 * t + 1])); ctx.stroke()
             }
             ctx.globalAlpha = 1
+        }
+        // AprilTag sightings made by t: each through its keyframe's pose as shown now (the points' way), coloured by tag id
+        if (this.show.tags && m.meta.tags) {
+            const tagIds = this.tagIds || (this.tagIds = [...new Set(Object.values(this.methods).flatMap(x => (x.meta.tags || []).map(s => s[1])))].sort((a, z) => a - z))
+            ctx.lineWidth = 2.5 * dpr; ctx.font = `bold ${11 * dpr}px system-ui, sans-serif`; ctx.textBaseline = "bottom"
+            for (const [ts, id, kfi, lx, ly] of m.meta.tags) {
+                if (ts > this.t) { break }
+                const p = kfi < b.n ? [b.poses[3 * kfi], b.poses[3 * kfi + 1], b.poses[3 * kfi + 2]] : compose(b.correction, m.meta.raw[kfi])
+                const [x, y] = compose(p, [lx, ly, 0]), color = TAG_COLORS[tagIds.indexOf(id) % TAG_COLORS.length]
+                ctx.strokeStyle = color; ctx.fillStyle = color
+                ctx.beginPath(); ctx.arc(px(x), py(y), 6 * dpr, 0, 7); ctx.stroke()
+                ctx.fillText(String(id), px(x) + 7 * dpr, py(y) - 4 * dpr)
+            }
         }
         // planner hook: <rec>/<method>_plan.json = {"states": [{"ts": s since t0, "goal": [x, y], "path": [[x, y], ...]}]}
         if (this.show.plan && m.plan && m.plan.states && m.plan.states.length) {
