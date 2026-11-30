@@ -1,14 +1,4 @@
-// `dtk replay <runs> [<other runs>]` — the top-down GSC replay page: one tab per map, two runs side by side, a time
-// slider over the whole run (stand-still included), the live published map, closures by state, optional GT.
-//
-// What it takes:
-//   dtk replay <battery>                     a dir with cand/ and base/ (each <map>/a.kf ...): one tab per map, cand left
-//   dtk replay <battery A> <battery B>       two dirs of <map>/ run dirs: the maps both have
-//   dtk replay <run A> [<run B>]             one or two pgo-eval run dirs (a.kf, a.kf.closures, a.json): one tab
-// The recording, its streams and the GT come from the run dirs (a.json's head, else summary.json's command). Then it
-// writes <out>/page<N>/ (index.html, report.json, <map>/*.b64 + meta.json, files.json) split under the Artifact size
-// limit, prints the publish call for each page, and renders check frames (<out>/check/<map>/*.png) at the biggest GNC
-// events so the frames can be looked at before publishing.
+// `dtk loop_replay`: the top-down GSC replay page from pgo-eval run dirs (one battery, two batteries, or one or two runs; see the help).
 
 import { Command } from "jsr:@cliffy/command@1.0.0-rc.7"
 import { DtkError } from "../errors.js"
@@ -124,13 +114,13 @@ function pairsOf(first, second, sideA, sideB) {
         const [a, b] = [`${first}/${sideA}`, `${first}/${sideB}`]
         if (!exists(a) || !exists(b)) {
             throw new DtkError(
-                `dtk replay: ${first} is neither a run dir (no a.kf) nor a battery (no ${sideA}/ and ${sideB}/)`,
+                `dtk loop_replay: ${first} is neither a run dir (no a.kf) nor a battery (no ${sideA}/ and ${sideB}/)`,
             )
         }
         return { pairs: pairsOf(a, b).pairs, sides: [sideA, sideB] }
     }
     if (isRun(first) !== isRun(second)) {
-        throw new DtkError(`dtk replay: give two run dirs or two batteries, not one of each`)
+        throw new DtkError(`dtk loop_replay: give two run dirs or two batteries, not one of each`)
     }
     if (isRun(first)) {
         const name = baseName(first) === baseName(second)
@@ -147,7 +137,7 @@ function pairsOf(first, second, sideA, sideB) {
     if (onlyOne.length) {
         console.error(
             yellow(
-                `dtk replay: skipping maps only one side has: ${[...new Set(onlyOne)].join(", ")}`,
+                `dtk loop_replay: skipping maps only one side has: ${[...new Set(onlyOne)].join(", ")}`,
             ),
         )
     }
@@ -268,7 +258,7 @@ function writePage({ dir, names, mapsDir, viewer, title, labels, header, pageNum
         files[rel] = rel.endsWith(".b64") ? { from: rel, contentType: "text/plain" } : { from: rel }
         if (Deno.statSync(`${dir}/${rel}`).size >= FILE_BYTES) {
             throw new DtkError(
-                `dtk replay: ${dir}/${rel} is over 15 MB (an Artifact file's limit); lower --opt max_points / state_budget_bytes`,
+                `dtk loop_replay: ${dir}/${rel} is over 15 MB (an Artifact file's limit); lower --opt max_points / state_budget_bytes`,
             )
         }
     }
@@ -277,7 +267,7 @@ function writePage({ dir, names, mapsDir, viewer, title, labels, header, pageNum
 }
 
 export default new Command()
-    .name("replay")
+    .name("loop_replay")
     .description(
         "Top-down GSC replay page: one tab per map, two runs side by side, time slider, published map, closures, GT.\n" +
             "  <runs> is a battery (cand/ and base/ of <map>/ run dirs), a dir of <map>/ run dirs, or one pgo-eval run dir.",
@@ -318,13 +308,13 @@ export default new Command()
     .option("--check-only", "only re-render the check frames of an existing --out")
     .example(
         "battery, cand vs base",
-        "dtk replay ~/.dimos/recordings/gsc_runs/2026-11-17_c007rc2_vs_006 --label-a '0.0.7 rc2' --label-b 0.0.6",
+        "dtk loop_replay ~/.dimos/recordings/gsc_runs/2026-11-17_c007rc2_vs_006 --label-a '0.0.7 rc2' --label-b 0.0.6",
     )
     .example(
         "two runs of one map",
-        "dtk replay runs/huge_l1_on runs/huge_l1_off --label-a 'hot path on' --label-b off",
+        "dtk loop_replay runs/huge_l1_on runs/huge_l1_off --label-a 'hot path on' --label-b off",
     )
-    .example("redo one map's export", "dtk replay <battery> --maps athens_pointlio --force")
+    .example("redo one map's export", "dtk loop_replay <battery> --maps athens_pointlio --force")
     .action(async (options, runs, other) => {
         const first = absolute(runs)
         const second = other === undefined ? undefined : absolute(other)
@@ -344,7 +334,7 @@ export default new Command()
             : null
         const firstPair = allPairs[0]
         if (!firstPair) {
-            throw new DtkError("dtk replay: no maps to draw")
+            throw new DtkError("dtk loop_replay: no maps to draw")
         }
         const labels = {
             gsc: options.labelA ?? defaultLabel(sides[0], firstPair.a),
@@ -360,7 +350,7 @@ export default new Command()
                 const rec = recordingOf(pair.a)
                 if (!rec.db || !rec.odom || !rec.lidar) {
                     throw new DtkError(
-                        `dtk replay: ${pair.a} names no recording (no a.json head or summary.json command with --db / --odom-stream / --lidar-stream)`,
+                        `dtk loop_replay: ${pair.a} names no recording (no a.json head or summary.json command with --db / --odom-stream / --lidar-stream)`,
                     )
                 }
                 if (pair.b) {
@@ -368,14 +358,14 @@ export default new Command()
                     if (recB.db !== rec.db || recB.odom !== rec.odom || recB.lidar !== rec.lidar) {
                         console.error(
                             yellow(
-                                `dtk replay: ${pair.name}: the two runs read different inputs (${rec.db} ${rec.odom} vs ${recB.db} ${recB.odom}); drawing points from ${pair.a}'s`,
+                                `dtk loop_replay: ${pair.name}: the two runs read different inputs (${rec.db} ${rec.odom} vs ${recB.db} ${recB.odom}); drawing points from ${pair.a}'s`,
                             ),
                         )
                     }
                 }
                 if (!exists(rec.db)) {
                     throw new DtkError(
-                        `dtk replay: ${pair.name}: the recording ${rec.db} is not on this machine`,
+                        `dtk loop_replay: ${pair.name}: the recording ${rec.db} is not on this machine`,
                     )
                 }
                 const keyframes = Math.max(keyframesOf(pair.a), pair.b ? keyframesOf(pair.b) : 0)
@@ -406,7 +396,7 @@ export default new Command()
                         exists(`${mapsDir}/${pair.name}/meta.json`)) || (fresh && !options.force)
                 ) {
                     console.error(
-                        dim(`dtk replay: ${pair.name}: export up to date (--force redoes it)`),
+                        dim(`dtk loop_replay: ${pair.name}: export up to date (--force redoes it)`),
                     )
                     continue
                 }
@@ -417,7 +407,7 @@ export default new Command()
                 if (busy) {
                     console.error(
                         yellow(
-                            `dtk replay: pgo-eval is running (${
+                            `dtk loop_replay: pgo-eval is running (${
                                 busy.split("\n").length
                             }); one heavy job at a time on a laptop. Exporting anyway.`,
                         ),
@@ -427,7 +417,7 @@ export default new Command()
                 const code = await runTool(toolsByName.replay_export, [entryPath, mapsDir])
                 if (code !== 0) {
                     Deno.removeSync(entryPath)
-                    throw new DtkError(`dtk replay: ${pair.name}: the export failed (exit ${code})`)
+                    throw new DtkError(`dtk loop_replay: ${pair.name}: the export failed (exit ${code})`)
                 }
             }
 
@@ -503,7 +493,7 @@ export default new Command()
             )
             const code = await runTool(toolsByName.replay_check, args)
             if (code !== 0) {
-                throw new DtkError(`dtk replay: rendering the check frames failed (exit ${code})`)
+                throw new DtkError(`dtk loop_replay: rendering the check frames failed (exit ${code})`)
             }
         }
     })

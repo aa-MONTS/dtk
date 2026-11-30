@@ -203,14 +203,14 @@ dtk data tf reroot <recording> [--odometry auto|tf|<stream>] [--pose-of <frame>]
 
 ### GSC replay pages
 
-`dtk replay` turns pgo-eval run dirs into the top-down replay page: one tab per map, two runs side by side, a time
+`dtk loop_replay` turns pgo-eval run dirs into the top-down replay page: one tab per map, two runs side by side, a time
 slider over the whole run (stand-still included), the map each run had published at that moment, closures by state,
 and the GT path (off by default).
 
 ```sh
-dtk replay <battery>  --label-a "0.0.7 rc2" --label-b 0.0.6   # <battery>/cand/<map> vs <battery>/base/<map>
-dtk replay <dir A> <dir B>                                    # two dirs of <map>/ run dirs
-dtk replay <run A> [<run B>]                                  # one or two run dirs (a.kf, a.kf.closures, a.json)
+dtk loop_replay <battery>  --label-a "0.0.7 rc2" --label-b 0.0.6   # <battery>/cand/<map> vs <battery>/base/<map>
+dtk loop_replay <dir A> <dir B>                                    # two dirs of <map>/ run dirs
+dtk loop_replay <run A> [<run B>]                                  # one or two run dirs (a.kf, a.kf.closures, a.json)
 ```
 
 The recording, its streams and the GT come from the run dirs. GT is a Point-LIO corrected stream

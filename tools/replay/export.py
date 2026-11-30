@@ -1,7 +1,7 @@
 """Export one map of a GSC replay page: per-keyframe top-down points (keyframe body frame), each run's published graph
 states over time, GT poses, closure edges, closure-gate diagnostics and a bounded set of ICP clouds.
 usage: export.py <entry JSON (inline or a path)> <out dir>      -> <out dir>/<entry name>/...
-`dtk replay` writes the entry; its fields:
+`dtk loop_replay` writes the entry; its fields:
   name, label, config_name     tab name, heading, caption
   runs {"gsc": dir, "ivan": dir}  left and right pgo-eval run dirs (a.kf, a.kf.closures, a.kf.edges, a.json); "ivan" optional
   db, streams {lidar, odom}    the recording and the streams pgo-eval read
