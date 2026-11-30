@@ -69,8 +69,7 @@ def read_json(path):
 
 
 def edge_list(run, t0):
-    """[source, target, ts shown (applied, else first event), final state (its last committed / rejected / applied event),
-    confidence, [[ts, state], ...] its committed (2) / rejected (5) / applied (6) events], from a.kf.edges."""
+    """Per closure from a.kf.edges: [source, target, ts shown, final state, confidence, [[ts, state] events (2/5/6)]]."""
     pairs = {}
     for r in np.fromfile(run / "a.kf.edges", EDGE):
         p = pairs.setdefault((int(r["source_id"]), int(r["target_id"])), dict(first=float(r["ts"]), applied=None, last=0, conf=0.0, events=[]))
