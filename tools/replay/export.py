@@ -69,7 +69,7 @@ def read_json(path):
 
 
 def edge_list(run, t0):
-    """[source, target, ts shown (applied, else first event), state (6 applied / 5 GNC-rejected / other last state),
+    """[source, target, ts shown (applied, else first event), final state (its last committed / rejected / applied event),
     confidence, [[ts, state], ...] its committed (2) / rejected (5) / applied (6) events], from a.kf.edges."""
     pairs = {}
     for r in np.fromfile(run / "a.kf.edges", EDGE):
@@ -80,7 +80,7 @@ def edge_list(run, t0):
         p["conf"] = max(p["conf"], float(r["confidence"]))
         if r["state"] == 6 and p["applied"] is None:
             p["applied"] = float(r["ts"])
-    return [[s, t, round((p["applied"] or p["first"]) - t0, 2), 6 if p["applied"] is not None else p["last"], round(p["conf"], 3), p["events"]]
+    return [[s, t, round((p["applied"] or p["first"]) - t0, 2), p["events"][-1][1] if p["events"] else p["last"], round(p["conf"], 3), p["events"]]
             for (s, t), p in pairs.items() if p["applied"] is not None or p["last"] in (2, 3, 4, 5)]
 
 
